@@ -93,17 +93,19 @@ async function source(dirs) {
           }
         }
         if (name === 'expect' || node.expression.getText() === 'expect.soft') checkExpect(node, say);
-        const body = testBody(node);
-        if (body) { tests += 1; checkTest(node, body, say); }
+        if (isTest(node)) {
+          tests += 1;
+          const body = node.arguments.find((argument) => ts.isArrowFunction(argument) || ts.isFunctionExpression(argument));
+          if (body) checkTest(node, body, say);
+          else say(node, 'the gate cannot read this test. Write its function in the call');
+        }
       }
       ts.forEachChild(node, visit);
     };
 
-    // test('title', [options], fn), test.each(...)('title', fn), test.for(...)('title', fn)
-    const testBody = (call) => {
-      if (!/^(test|it)(\.(each|for)\b[\s\S]*)?$/.test(call.expression.getText()) || !ts.isStringLiteralLike(call.arguments[0] ?? call)) return undefined;
-      return call.arguments.find((argument) => ts.isArrowFunction(argument) || ts.isFunctionExpression(argument));
-    };
+    // test(title, [options], fn), test.each(...)(title, fn), test.for(...)(title, fn), whatever the title
+    // is made of. The test.each(...) in front only names the cases.
+    const isTest = (call) => /^(test|it)(\.(each|for)\b[\s\S]*)?$/.test(call.expression.getText()) && !(ts.isCallExpression(call.parent) && call.parent.expression === call);
 
     const checkExpect = (call, tell) => {
       const [value] = call.arguments;

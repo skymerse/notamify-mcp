@@ -6,6 +6,8 @@ import { test } from './fixtures.ts';
 
 const DAY = { starts_at: '2026-11-08T00:00:00Z', ends_at: '2026-11-09T00:00:00Z' };
 const TOOLS = ['get_notams', 'get_affected_elements'];
+const UNEXPECTED = ': The Notamify API sent an unexpected answer, so the NOTAMs are unknown.';
+const INCOMPLETE = ': The Notamify API sent an incomplete NOTAM list. Try again.';
 
 test.describe('get_notams', () => {
   test('gives the NOTAMs of every page as one list', async ({ api, connect, key }) => {
@@ -37,6 +39,21 @@ test.describe('get_notams', () => {
     expect(windows[0]?.start).toBeGreaterThanOrEqual(before);
     expect(windows[1]?.start).toBeLessThanOrEqual(Date.now());
   });
+
+  test('gives the rest when a NOTAM ends while the pages are read', async ({ api, connect }) => {
+    // The API counts before it reads a page, so a NOTAM that ends in between is counted but not sent.
+    const sent = Array.from({ length: 44 }, (_, index) => notam(`n-${index}`));
+    api.on('GET /api/notams', ({ query }) => {
+      const page = Number(query.page?.[0]);
+      return { json: { notams: sent.slice((page - 1) * 30, page * 30), total_count: 45, page, per_page: 30 } };
+    });
+    const { call } = await connect();
+
+    const result = await call('get_notams', { locations: ['KJFK'], ...DAY });
+
+    expect(result).toMatchObject({ failed: false, structured: { notams: sent, total_count: 45 } });
+    expect(api.requests().map(({ query }) => query.page)).toEqual([['1'], ['2'], ['3']]);
+  });
 });
 
 test.describe('get_affected_elements', () => {
@@ -49,6 +66,7 @@ test.describe('get_affected_elements', () => {
       ]),
       notam('n-2', 'KJFK', 'NAVIGATION', [{ type: 'NAVAID', identifier: 'JFK VOR', effect: 'UNSERVICEABLE' }]),
       notam('n-3', 'EGLL', 'OBSTACLES'),
+      { ...notam('n-4', 'EGLL'), interpretation: null }, // counted, though nobody has interpreted it yet
     ]));
     const { call } = await connect();
 
@@ -60,7 +78,7 @@ test.describe('get_affected_elements', () => {
       'Remember to inform user: The following summary is for informational purposes only. Always refer to official sources for the most accurate and up-to-date information.',
       '==================================================',
       'Time Period: 2026-11-08T00:00:00Z to 2026-11-09T00:00:00Z',
-      'Total NOTAMs: 3',
+      'Total NOTAMs: 4',
       'Airports: KJFK, EGLL',
       '',
       'NOTAM Categories:',
@@ -86,10 +104,27 @@ test.describe('get_affected_elements', () => {
       '         Effect: UNSERVICEABLE',
       '',
       '   AIRPORT: EGLL',
-      '   NOTAMs: 1',
+      '   NOTAMs: 2',
       '   Categories: OBSTACLES',
       '',
     ]);
+  });
+
+  test('lists a closed aerodrome, a closed route and a type it does not know', async ({ api, connect }) => {
+    // AERODROME and ROUTE are types of the public API that have no place in the server's order of types.
+    const closed = [['AERODROME', 'KJFK'], ['ROUTE', 'J75'], ['HELIPAD', 'H1']] as const;
+    api.on('GET /api/notams', paged([
+      notam('n-1', 'KJFK', 'AERODROME', [
+        ...closed.map(([type, identifier]) => ({ type, identifier, effect: 'CLOSED' })),
+        { type: 'OTHER', identifier: 'Fuel', effect: 'RESTRICTED' },
+      ]),
+    ]));
+    const { call } = await connect();
+
+    const result = await call('get_affected_elements', { locations: ['KJFK'], ...DAY });
+
+    expect(result.failed).toBe(false);
+    expect(closed.filter(([type, identifier]) => result.text.includes(`\n     ${type}:\n       • ${identifier}\n         Effect: CLOSED\n`))).toEqual(closed);
   });
 
   test('says there are none only when the API says so', async ({ api, connect }) => {
@@ -110,6 +145,11 @@ test.describe('both tools', () => {
     { name: 'is down', reply: { status: 503, body: 'text from the API' }, says: ': Notamify API request failed with HTTP 503.' },
     { name: 'drops the connection half way', reply: { cutOff: true, body: '{"notams": []' }, says: ': Unable to reach the Notamify API.' },
     { name: 'answers with a web page', reply: { body: '<html>text from a proxy</html>' }, says: '' },
+    { name: 'answers with something other than a NOTAM list', reply: { json: ['text from the API'] }, says: UNEXPECTED },
+    { name: 'answers with an error under HTTP 200', reply: { json: { error: 'text from the API' } }, says: UNEXPECTED },
+    { name: 'gives a count without a list', reply: { json: { total_count: 45, page: 1, per_page: 30 } }, says: UNEXPECTED },
+    { name: 'gives a list without a count', reply: { json: { notams: [], page: 1, per_page: 30 } }, says: UNEXPECTED },
+    { name: 'counts NOTAMs but sends none', reply: { json: { notams: [], total_count: 2, page: 1, per_page: 30 } }, says: INCOMPLETE },
   ];
   test.for(failures)('fail in plain words, and never report no NOTAMs, when the API $name', async ({ reply, says }, { api, connect }) => {
     api.on('GET /api/notams', reply);
@@ -131,16 +171,19 @@ test.describe('both tools', () => {
     );
   });
 
-  test('fail when a later page fails, instead of giving the first page as everything', async ({ api, connect }) => {
+  const secondPages: { name: string; reply: Reply; says: string }[] = [
+    { name: 'fails', reply: { status: 503 }, says: ': Notamify API request failed with HTTP 503.' },
+    { name: 'has no list', reply: { json: { total_count: 45, page: 2, per_page: 30 } }, says: UNEXPECTED },
+    { name: 'is empty', reply: { json: { notams: [], total_count: 45, page: 2, per_page: 30 } }, says: INCOMPLETE },
+  ];
+  test.for(secondPages)('fail when a later page $name, instead of giving the first page as everything', async ({ reply, says }, { api, connect }) => {
     const all = paged(Array.from({ length: 45 }, (_, index) => notam(`n-${index}`)));
-    api.on('GET /api/notams', (request) => (request.query.page?.[0] === '2' ? { status: 503 } : all(request)));
+    api.on('GET /api/notams', (request) => (request.query.page?.[0] === '2' ? reply : all(request)));
     const { call } = await connect();
 
     const results = [await call('get_notams', { locations: ['KJFK'] }), await call('get_affected_elements', { locations: ['KJFK'] })];
 
-    expect(results.map(({ failed, text }) => ({ failed, text }))).toEqual(
-      TOOLS.map((name) => ({ failed: true, text: `Error executing tool ${name}: Notamify API request failed with HTTP 503.` })),
-    );
+    expect(results.map(({ failed, text }) => ({ failed, text }))).toEqual(TOOLS.map((name) => ({ failed: true, text: `Error executing tool ${name}${says}` })));
   });
 
   test('refuse codes that are not ICAO airports and more than five of them, without calling the API', async ({ api, connect }) => {

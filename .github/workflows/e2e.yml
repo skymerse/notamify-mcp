@@ -48,7 +48,7 @@ jobs:
       - name: Run
         run: npm test -- --workers 4
       - name: Nothing skipped, nothing flaky
-        run: node gate.mjs report .e2e/cli/report.json --min 18
+        run: node gate.mjs report .e2e/cli/report.json --min 27
       - name: Upload report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

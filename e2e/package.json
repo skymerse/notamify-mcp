@@ -1,0 +1,21 @@
+{
+  "name": "notamify-mcp-e2e",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.22.3 || >=24.8.0"
+  },
+  "scripts": {
+    "test": "rm -rf .e2e/cli && E2E_TELEMETRY_DISABLED=1 e2e run --config cli.config.ts",
+    "typecheck": "tsc --noEmit",
+    "gate": "node gate.mjs source tests"
+  },
+  "devDependencies": {
+    "@e2e-dev/core": "0.26.1",
+    "@modelcontextprotocol/client": "2.5.0",
+    "@types/node": "22.20.7",
+    "e2e": "0.26.1",
+    "typescript": "5.9.3",
+    "zod": "4.6.7"
+  }
+}

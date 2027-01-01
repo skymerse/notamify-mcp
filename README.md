@@ -158,7 +158,7 @@ CI runs both suites on Python 3.10 to 3.13. It never runs the live test.
 ### Contributing
 1. Fork the repository
 2. Create a feature branch
-3. Add tests for new functionality
+3. Add an end-to-end test in `e2e/` for new behaviour
 4. Submit a pull request
 
 ## Support

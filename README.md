@@ -137,21 +137,28 @@ get_affected_elements(locations=["EDDM"], hours_from_now=48)
 
 ### Running Tests
 ```bash
-uv sync --all-groups
+# End-to-end tests: the installed notamify-mcp command, over stdio
+e2e/install.sh                      # again after every change to the server
+cd e2e && npm ci --ignore-scripts && npm test && cd ..
 
 # Unit, API-client, and in-memory MCP protocol tests
+uv sync --all-groups
 uv run pytest -m "not live"
 
 # Optional real Notamify API test (may consume API credits)
 NOTAMIFY_API_KEY=your_key_here uv run pytest -m live
 ```
 
-The protocol tests connect both through the SDK's in-memory `Client` and a real stdio subprocess, verify negotiation of MCP `2026-07-28`, check server identity and capabilities, and exercise both tools, the resource, and the prompt end to end.
+Ordinary behaviour gets an end-to-end test in `e2e/`. Unit tests in `tests/` are for critical behaviour and for what cannot be tested from outside.
+
+The end-to-end tests need Node 22.22.3 or newer and uv, but no API key: a local server stands in for the Notamify API, and the tests cannot reach an outside host. One test takes 30 seconds, because the server waits that long for the API. `e2e/install.sh 3.10` picks another Python version.
+
+CI runs both suites on Python 3.10 to 3.13. It never runs the live test.
 
 ### Contributing
 1. Fork the repository
 2. Create a feature branch
-3. Add tests for new functionality
+3. Add an end-to-end test in `e2e/` for new behaviour
 4. Submit a pull request
 
 ## Support

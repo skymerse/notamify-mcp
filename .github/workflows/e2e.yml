@@ -1,0 +1,78 @@
+# End-to-end tests of the installed server, over stdio, against a local stand-in
+# for the Notamify API. ci.yml runs them on pull requests and on main.
+name: e2e
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  E2E_TELEMETRY_DISABLED: "1"
+
+jobs:
+  python:
+    name: python ${{ matrix.python-version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    defaults:
+      run:
+        shell: bash
+        working-directory: e2e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.24.0
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.14.0
+      - name: Install the server
+        run: ./install.sh "$PYTHON_VERSION"
+        env:
+          PYTHON_VERSION: ${{ matrix.python-version }}
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - name: Every test must be able to fail
+        run: npm run gate
+      - name: Run
+        run: npm test -- --workers 4
+      - name: Nothing skipped, nothing flaky
+        run: node gate.mjs report .e2e/cli/report.json --min 27
+      - name: Upload report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-report-python-${{ matrix.python-version }}
+          path: |
+            e2e/.e2e/*/report.json
+            e2e/.e2e/*/junit.xml
+            e2e/.e2e/*/results
+          include-hidden-files: true # .e2e starts with a dot
+          if-no-files-found: warn
+          retention-days: 7
+
+  # The one result to look at. GitHub counts a skipped job as passed, so this
+  # reads the result instead.
+  e2e:
+    needs: [python]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job must have succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [ "$result" = success ] || exit 1; done

@@ -187,16 +187,35 @@ class NotamifyMCPClient:
             response.raise_for_status()
             data = response.json()
 
+            # An answer without a list or a count must not read as "no NOTAMs".
+            if (
+                not isinstance(data, dict)
+                or not isinstance(data.get("notams"), list)
+                or not isinstance(data.get("total_count"), int)
+            ):
+                raise ToolError(
+                    "The Notamify API sent an unexpected answer, so the NOTAMs are unknown."
+                )
+
             # Get pagination info from current response
-            total_count = data.get("total_count", 0)
+            total_count = data["total_count"]
 
             # Add NOTAMs from this page
-            page_notams = data.get("notams", [])
+            page_notams = data["notams"]
             all_notams.extend(page_notams)
 
             # Check if we have collected all NOTAMs
-            # Break if we've collected all items or no more NOTAMs on this page
-            if len(all_notams) >= total_count or not page_notams:
+            if len(all_notams) >= total_count:
+                break
+
+            if not page_notams:
+                # The API counts before it reads a page, so a NOTAM that ends in
+                # between leaves the list short of the count. That is complete once
+                # a page starts past the end. An empty page before that is a fault.
+                if (page - 1) * query_params.per_page < total_count:
+                    raise ToolError(
+                        "The Notamify API sent an incomplete NOTAM list. Try again."
+                    )
                 break
 
             page += 1
